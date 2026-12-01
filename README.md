@@ -9,7 +9,7 @@ Sources:
 - [speedyapply/2027-AI-College-Jobs](https://github.com/speedyapply/2027-AI-College-Jobs), US and international lists
 
 ## How it works
-1. `job_watcher.py fetch` pulls every source and keeps SWE/ML/data roles for Winter or Summer 2027 posted in the last 3 days, or the last 7 days if nothing new is left. It drops MS/PhD-only, new-grad and US-citizenship-only postings, merges duplicates across lists, and scores the rest. Scoring favours the priority term, Canada (optional) and ML/infra/backend fit, and penalizes 8+ month terms and QA/analyst roles. Anything already in your sheet or shown before is skipped.
+1. `job_watcher.py fetch` pulls every source and keeps SWE/ML/data roles for the configured 2027 terms (Winter, Summer and/or Fall) posted in the last 3 days, or the last 7 days if nothing new is left. A listing open for several terms is filed under the priority term when that's one of them; one whose title names no season is marked uncertain (e.g. `F27?`, "season not stated"). It drops MS/PhD-only, new-grad, US-citizenship-only and outside-North-America postings, merges duplicates across lists, and scores the rest. Scoring favours the priority term, Canada (optional) and ML/infra/backend fit, and penalizes 8+ month terms and QA/analyst roles. Anything already in your sheet or shown before is skipped.
 2. Claude reads the top 30 alongside your profile and picks up to 10.
 3. `job_watcher.py post` appends them to your sheet through a small Apps Script webhook. It also records every fetched posting in a hidden `_seen` tab, so nothing is shown twice. Because of this the script keeps no local state and runs fine in the cloud.
 
@@ -30,7 +30,8 @@ Sources:
    - The cloud environment needs network access to `raw.githubusercontent.com` and `script.google.com` / `script.googleusercontent.com`.
 
 ## Tuning
-- `JOB_WATCHER_PRIORITY_TERM` (`W27` or `S27`) and `JOB_WATCHER_PREFER_CANADA` (`1` or `0`) control the main boosts.
+- `JOB_WATCHER_TERMS` (e.g. `W27,S27`, the default, or `F27`) sets which terms are kept at all.
+- `JOB_WATCHER_PRIORITY_TERM` (defaults to the first of `JOB_WATCHER_TERMS`) and `JOB_WATCHER_PREFER_CANADA` (`1` or `0`) control the main boosts.
 - For deeper changes, edit the regexes and `score()` in `job_watcher.py`, or `MAX_AGE_DAYS` for how far back each run looks.
 
 Stdlib-only Python 3; nothing to install.

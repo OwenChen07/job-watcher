@@ -123,7 +123,19 @@ EXCLUDE_ROLE = re.compile(
     r"product manag|program manag|project manag|business analyst|designer|ux|ui/ux|"
     r"trader|trading intern|supply chain|operations intern|hr |human resources|optical|"
     r"ecu|avionics|aerospace engineer|structural|materials|biomedical|"
-    r"phd|ph\.d|master'?s|ms/phd|mba|new grad|graduate program|apprentice)\b", re.I)
+    r"phd|ph\.d|master'?s|ms/phd|mba|new grad|graduate program|apprentice(ship)?)\b", re.I)
+
+# A location string that names a country outside the US and Canada ("London, UK", "Paris, France",
+# "Singapore"). Postings whose every location matches are dropped. "London, ON" and "New Mexico"
+# are deliberately not matched.
+ABROAD_PAT = re.compile(
+    r"\b(uk|united kingdom|england|scotland|wales|northern ireland|ireland|france|germany|"
+    r"(the )?netherlands|switzerland|spain|italy|portugal|poland|czechia|czech republic|hungary|"
+    r"romania|austria|belgium|sweden|denmark|norway|finland|estonia|lithuania|latvia|luxembourg|"
+    r"greece|turkey|serbia|croatia|bulgaria|ukraine|israel|uae|united arab emirates|india|"
+    r"sri lanka|pakistan|bangladesh|china|hong kong|taiwan|singapore|japan|(south )?korea|vietnam|"
+    r"malaysia|indonesia|philippines|thailand|australia|new zealand|brazil|(?<!new )mexico|"
+    r"colombia|argentina|chile|peru|egypt|nigeria|kenya|south africa)\s*$", re.I)
 
 # Postings that require the applicant to already be in their graduating year; the title rarely
 # says this, but it's a hard "can't apply" when it does, unlike the soft scoring below.
@@ -179,17 +191,52 @@ def title_key(title):
     return re.sub(r"\s+", " ", t).strip()
 
 
-def term_from_text(text):
+TERM_ORDER = ("W27", "S27", "F27")
+# Season named together with 2027 (English and French), in TERM_ORDER.
+TERM_WITH_YEAR = {
+    "W27": re.compile(r"(winter|hiver)\b[^|]{0,20}2027|2027[^|]{0,5}(winter|hiver)|"
+                      r"jan(uary)?\.?\s*(-|–|to)?\s*\w*\s*2027|spring\s*2027|\bw27\b"),
+    "S27": re.compile(r"(summer|été)\b[^|]{0,20}2027|2027[^|]{0,5}(summer|été)|may\s*2027|\bs27\b"),
+    "F27": re.compile(r"(fall|autumn|automne)\b[^|]{0,20}2027|2027[^|]{0,5}(fall|autumn|automne)|"
+                      r"sept(ember)?\s*2027|\bf27\b"),
+}
+# A bare season word with no year. The sources are 2027 lists, so this still names the 2027 term.
+# Bare "spring" is left out: "Spring Boot" is far more common in titles than a Spring term.
+TERM_BARE = {
+    "W27": re.compile(r"\b(winter|hiver)\b"),
+    "S27": re.compile(r"\b(summer|été)\b"),
+    "F27": re.compile(r"\b(fall|autumn|automne)\b"),
+}
+
+
+def terms_from_text(text):
+    """2027 terms a title names, in TERM_ORDER; ["OLD"] if it only names 2026; [] if none."""
     t = text.lower()
-    if re.search(r"winter\b[^|]{0,20}2027|2027[^|]{0,5}winter|jan(uary)?\.?\s*(-|–|to)?\s*\w*\s*2027|spring\s*2027|w27", t):
-        return "W27"
-    if re.search(r"summer\b[^|]{0,20}2027|may\s*2027|s27", t):
-        return "S27"
-    if re.search(r"fall\s*2027|sept(ember)?\s*2027", t):
-        return "F27"
-    if re.search(r"fall\s*2026|summer\s*2026|winter\s*2026|2026", t):
-        return "OLD"
-    return None
+    found = [k for k in TERM_ORDER if TERM_WITH_YEAR[k].search(t)]
+    if found:
+        return found
+    if "2026" in t:
+        return ["OLD"]
+    return [k for k in TERM_ORDER if TERM_BARE[k].search(t)]
+
+
+def pick_term(found, cfg):
+    """The term to file a posting under: the priority term if it's among `found`, else the first
+    configured one, else the first found (which the caller then drops). None if `found` is empty."""
+    wanted = [t for t in found if t in cfg["terms"]]
+    if cfg["priority_term"] in wanted:
+        return cfg["priority_term"]
+    return (wanted or found or [None])[0]
+
+
+def also_open_note(found, term):
+    others = [t for t in dict.fromkeys(found) if t != term and t != "OLD"]
+    return f"also open for {'/'.join(others)}" if others else ""
+
+
+def all_abroad(locs):
+    locs = [l.strip() for l in locs if l and l.strip()]
+    return bool(locs) and all(ABROAD_PAT.search(l) and not CA_PAT.search(l) for l in locs)
 
 
 def short_location(locs):
@@ -215,6 +262,17 @@ def short_location(locs):
 
 # ---------------------------------------------------------------- sources
 
+# Simplify term tags -> (term, note), in precedence order when the priority term isn't among them.
+SIMPLIFY_TERM_TAGS = [
+    ("Winter 2027", "W27", ""),
+    ("Spring 2027", "W27", "US 'Spring 2027' (~Jan-May)"),
+    # New postings tagged Winter 2026 are almost always the upcoming winter.
+    ("Winter 2026", "W27", "tagged 'Winter 2026' - verify start date"),
+    ("Summer 2027", "S27", ""),
+    ("Fall 2027", "F27", ""),
+]
+
+
 def from_simplify(cfg):
     out = []
     data = json.loads(get(SIMPLIFY_JSON))
@@ -229,21 +287,17 @@ def from_simplify(cfg):
         degrees = x.get("degrees") or []
         if degrees and "Bachelor's" not in degrees:
             continue
-        terms = x.get("terms") or []
-        term, note = None, ""
-        if "Winter 2027" in terms:
-            term = "W27"
-        elif "Spring 2027" in terms:
-            term, note = "W27", "US 'Spring 2027' (~Jan-May)"
-        elif "Winter 2026" in terms:
-            # New postings tagged Winter 2026 are almost always the upcoming winter.
-            term, note = "W27", "tagged 'Winter 2026' - verify start date"
-        elif "Summer 2027" in terms:
-            term = "S27"
-        elif "Fall 2027" in terms:
-            term = "F27"
+        tags = x.get("terms") or []
+        # A listing can carry several terms ("Summer 2027, Fall 2027"); file it under the priority
+        # term when that's one of them, so multi-term postings aren't lost to an earlier term.
+        tagged = [(code, note) for tag, code, note in SIMPLIFY_TERM_TAGS if tag in tags]
+        if tagged:
+            found = [code for code, _ in tagged]
+            term = pick_term(found, cfg)
+            note = next(n for code, n in tagged if code == term)
+            note = "; ".join(s for s in (note, also_open_note(found, term)) if s)
         else:
-            term = term_from_text(x.get("title", ""))
+            term, note = pick_term(terms_from_text(x.get("title", "")), cfg), ""
         if term not in cfg["terms"]:
             continue
         out.append(dict(
@@ -253,6 +307,19 @@ def from_simplify(cfg):
             category=x.get("category", ""), note=note, top_company=False,
         ))
     return out
+
+
+def term_for_title(title, cfg):
+    """(term, note) for a list row whose only term signal is its title, or (None, "") to drop it.
+    A title naming no season gets the priority term marked uncertain ("F27?"): these are 2027
+    lists, but most such postings are for the main summer cycle, so it needs checking."""
+    found = terms_from_text(title)
+    if not found:
+        return cfg["priority_term"] + "?", "season not stated"
+    term = pick_term(found, cfg)
+    if term not in cfg["terms"]:
+        return None, ""
+    return term, also_open_note(found, term)
 
 
 def from_canada(cfg):
@@ -281,11 +348,8 @@ def from_canada(cfg):
             continue
         if posted < cutoff:
             continue
-        term = term_from_text(role)
-        note = ""
+        term, note = term_for_title(strip_tags(role), cfg)
         if term is None:
-            term, note = cfg["priority_term"] + "?", "term not stated"
-        if term not in cfg["terms"] and term != cfg["priority_term"] + "?":
             continue
         out.append(dict(source="Canadian-Tech-Internships", company=company, title=strip_tags(role),
                         locations=[strip_tags(loc)], term=term, url=m.group(1),
@@ -317,11 +381,12 @@ def from_speedy(name, url, cfg):
         days = int(age.group(1))
         if days > MAX_AGE_DAYS:
             continue
-        term = term_from_text(title)
-        note = ""
+        # The INTERN_INTL lists are non-US; only their Canadian rows are of use (the rest are
+        # Europe/Asia, often without a country, e.g. "Berlin", so ABROAD_PAT can't catch them).
+        if url.endswith("INTERN_INTL.md") and not CA_PAT.search(loc):
+            continue
+        term, note = term_for_title(title, cfg)
         if term is None:
-            term, note = cfg["priority_term"], "term inferred (2027 list, no season in title)"
-        if term not in cfg["terms"]:
             continue
         out.append(dict(source=name, company=company, title=title, locations=[loc], term=term,
                         url=link.group(1), posted=(NOW - timedelta(days=days)).date().isoformat(),
@@ -445,7 +510,7 @@ def cmd_fetch():
     merged, by_url = {}, {}
     for c in raw:
         kind = role_kind(c["title"], c.get("category", ""))
-        if not kind:
+        if not kind or all_abroad(c["locations"]):
             continue
         c["kind"] = kind
         c["raw_company"] = c["company"]

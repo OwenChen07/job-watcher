@@ -12,7 +12,8 @@ Setup (run once at the start; never print these values):
 ```
 export JOB_WATCHER_WEBHOOK_URL='<<your Apps Script web app URL>>'
 export JOB_WATCHER_TOKEN='<<your TOKEN from apps_script.gs>>'
-export JOB_WATCHER_PRIORITY_TERM=W27   # or S27
+export JOB_WATCHER_TERMS=W27,S27       # terms to keep, e.g. F27 for Fall 2027 only
+export JOB_WATCHER_PRIORITY_TERM=W27   # optional; defaults to the first of JOB_WATCHER_TERMS
 export JOB_WATCHER_PREFER_CANADA=1     # or 0
 ```
 
@@ -38,7 +39,7 @@ Steps:
    - `role`: a clean role name, e.g. "Software Engineer", "Machine Learning Engineer" or "Software Developer". Add a short team qualifier only if it's informative, e.g. "Software Engineer (Infrastructure)". Drop "Intern/Co-op", the term and the year.
    - `company`: the short common name, e.g. "BMO" not "Bank of Montreal".
    - `location`: city only for Canada (e.g. "Toronto", "Montreal"), "Remote" for remote roles, and "US" or a short city like "NYC" or "San Jose" for US roles.
-   - `term`: "W27" or "S27". A "W27?" candidate should be verified from the title or URL where possible; otherwise use W27 and say so in the notes.
+   - `term`: the candidate's term without the "?" (e.g. "W27", "S27", "F27"). A candidate whose term ends in "?" names no season in its title; most of these are main summer-cycle postings, so open the posting to check the term before picking it, and if you can't confirm it, say "season not stated" in the notes.
    - `platform`: the direct application URL.
    - `date_applied`: "".
    - `status`: "Apply later".
